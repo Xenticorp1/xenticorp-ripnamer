@@ -8,7 +8,13 @@ on:
     tags: ["v*"]
   # Actions tab → Release → "Run workflow": builds both downloads as workflow artifacts
   # (named after the branch) without publishing a release. Use it to test a build first.
+  # Fill in "public_copy" with a released tag (v3.2.2) to copy that release to Xenticorp1/Releases instead.
   workflow_dispatch:
+    inputs:
+      public_copy:
+        description: "Copy this released tag (e.g. v3.2.2) to Xenticorp1/Releases; leave empty to test a build"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -22,10 +28,19 @@ jobs:
       name: ${{ steps.v.outputs.name }}
       build: ${{ steps.v.outputs.build }}
       release: ${{ steps.v.outputs.release }}
+      copy: ${{ steps.v.outputs.copy }}
     steps:
       - uses: actions/checkout@v4
       - id: v
+        env:
+          PUBLIC_COPY: ${{ github.event.inputs.public_copy }}
         run: |
+          if [ -n "$PUBLIC_COPY" ]; then
+            echo "Copying the $PUBLIC_COPY release to Xenticorp1/Releases; nothing to build."
+            echo "name=$PUBLIC_COPY" >> "$GITHUB_OUTPUT"; echo "build=false" >> "$GITHUB_OUTPUT"; echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "copy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           app="v$(python3 -c "import ripnamer_app; print(ripnamer_app.VERSION)")"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             echo "name=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"
@@ -199,3 +214,44 @@ jobs:
             assets/xenticorp-ripnamer-*-linux-x86_64
             assets/SHA256SUMS.txt
           fail_on_unmatched_files: true
+
+  # The same files go to the public Xenticorp1/Releases repo as ripnamer-vX.Y.Z (it holds every Xenticorp app, so
+  # tags carry the app name). The release above stays the main one: Xenticorp.net and the launcher read it.
+  # Needs the RELEASES_TOKEN secret (fine-grained token, Contents read/write on Xenticorp1/Releases only); without
+  # it this job only warns. Re-running it, or "Run workflow" with public_copy, replaces the files in place.
+  public:
+    needs: [version, release]
+    if: always() && (needs.release.result == 'success' || needs.version.outputs.copy == 'true')
+    runs-on: ubuntu-22.04
+    env:
+      NAME: ${{ needs.version.outputs.name }}
+      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+    steps:
+      - name: Check for the token
+        id: token
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "::warning::RELEASES_TOKEN isn't set, so $NAME wasn't copied to Xenticorp1/Releases."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download this release's files
+        if: steps.token.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$NAME" --repo "$GITHUB_REPOSITORY" --dir assets
+      - name: Publish to Xenticorp1/Releases
+        if: steps.token.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          tag="ripnamer-$NAME"
+          ls -l assets
+          if gh release view "$tag" --repo Xenticorp1/Releases >/dev/null 2>&1; then
+            gh release upload "$tag" assets/* --repo Xenticorp1/Releases --clobber
+          else
+            printf 'Xenticorp Ripnamer %s for Windows and Linux.\n\nRelease notes: https://github.com/%s/releases/tag/%s\n' \
+              "$NAME" "$GITHUB_REPOSITORY" "$NAME" > notes.md
+            gh release create "$tag" assets/* --repo Xenticorp1/Releases --title "Xenticorp Ripnamer $NAME" --notes-file notes.md
+          fi
