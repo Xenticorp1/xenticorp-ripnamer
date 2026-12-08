@@ -248,6 +248,12 @@ jobs:
         run: |
           tag="ripnamer-$NAME"
           ls -l assets
+          # What GitHub says this token may do on Releases (push=true is needed). Shown so a 403 can be traced.
+          echo "Token's access to Xenticorp1/Releases: $(gh api repos/Xenticorp1/Releases --jq '.permissions // "none reported"' 2>&1)"
+          gh api -i repos/Xenticorp1/Releases 2>/dev/null | grep -iE '^(x-oauth-scopes|github-authentication-token-expiration|x-accepted-github-permissions):' || true
+          trap 'echo "Publishing failed. What the releases endpoint wants:";
+                gh api -i -X POST repos/Xenticorp1/Releases/releases -f tag_name="$tag" 2>&1 |
+                  grep -iE "^(x-accepted-github-permissions|x-github-sso|github-authentication-token-expiration):|message" || true' ERR
           if gh release view "$tag" --repo Xenticorp1/Releases >/dev/null 2>&1; then
             gh release upload "$tag" assets/* --repo Xenticorp1/Releases --clobber
           else
