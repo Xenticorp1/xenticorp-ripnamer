@@ -243,9 +243,11 @@ jobs:
         run: gh release download "$NAME" --repo "$GITHUB_REPOSITORY" --dir assets
       - name: Publish to Xenticorp1/Releases
         if: steps.token.outputs.ok == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
+          # A token pasted with a stray space or line break reads as "Bad credentials", so strip whitespace.
+          GH_TOKEN=$(printf '%s' "$RELEASES_TOKEN" | tr -d '[:space:]'); export GH_TOKEN
+          [ "$GH_TOKEN" = "$RELEASES_TOKEN" ] || echo "::notice::RELEASES_TOKEN had spaces or line breaks in it; they were removed."
+          echo "Token starts with ${GH_TOKEN:0:11}, ${#GH_TOKEN} characters (fine-grained tokens start github_pat_ and are 93)."
           tag="ripnamer-$NAME"
           ls -l assets
           # What GitHub says this token may do on Releases (push=true is needed). Shown so a 403 can be traced.
